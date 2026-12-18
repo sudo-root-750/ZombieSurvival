@@ -38,8 +38,30 @@ public static class ProjectSetup
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
         PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
 
+        // shaders that are looked up by name at runtime must be included in builds
+        AlwaysInclude("Standard");
+        AlwaysInclude("Unlit/Color");
+
         AssetDatabase.SaveAssets();
         Debug.Log("Zombie Survival: setup finished. Open Assets/Scenes/Main.unity and press Play.");
+    }
+
+    static void AlwaysInclude(string shaderName)
+    {
+        Shader shader = Shader.Find(shaderName);
+        if (shader == null) return;
+
+        Object settings = AssetDatabase.LoadAssetAtPath<Object>("ProjectSettings/GraphicsSettings.asset");
+        if (settings == null) return;
+
+        SerializedObject so = new SerializedObject(settings);
+        SerializedProperty list = so.FindProperty("m_AlwaysIncludedShaders");
+        for (int i = 0; i < list.arraySize; i++)
+            if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader) return;
+
+        list.arraySize++;
+        list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = shader;
+        so.ApplyModifiedProperties();
     }
 
     [MenuItem("Zombie/Build APK")]

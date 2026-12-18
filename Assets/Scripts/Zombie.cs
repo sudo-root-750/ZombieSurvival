@@ -22,7 +22,8 @@ public class Zombie : MonoBehaviour
     Vector3 knock;
 
     CharacterController cc;
-    Transform visual, armL, armR;
+    Transform visual, armL, armR, legL, legR;
+    float walkT;
     Renderer[] rends;
     Color[] baseColors;
 
@@ -66,29 +67,73 @@ public class Zombie : MonoBehaviour
         Color pants = new Color(0.12f, 0.13f, 0.18f);
         Color eyes = vol ? new Color(1f, 0.55f, 0.1f) : new Color(1f, 0.1f, 0.1f);
 
-        // body
+        // random build: height and width vary between zombies
+        float height = Random.Range(0.92f, 1.1f);
+        float wide = vol ? 0.85f : Random.Range(0.95f, 1.15f);
+        visual.localScale = new Vector3(wide, height, wide);
+
+        Color blood = new Color(0.45f, 0.03f, 0.03f);
+        Color dark = new Color(0.05f, 0.04f, 0.04f);
+
+        // torso, torn hem, blood stains
         Util.Prim(PrimitiveType.Cube, "Torso", visual, new Vector3(0f, 1.15f, 0f), new Vector3(0.6f, 0.8f, 0.35f), shirt, false);
-        Util.Prim(PrimitiveType.Sphere, "Head", visual, new Vector3(0f, 1.72f, 0.02f), new Vector3(0.34f, 0.38f, 0.34f), skin, false);
-        Util.Prim(PrimitiveType.Cube, "EyeL", visual, new Vector3(-0.08f, 1.76f, 0.17f), new Vector3(0.06f, 0.05f, 0.04f), eyes, false);
-        Util.Prim(PrimitiveType.Cube, "EyeR", visual, new Vector3(0.08f, 1.76f, 0.17f), new Vector3(0.06f, 0.05f, 0.04f), eyes, false);
-        Util.Prim(PrimitiveType.Cube, "LegL", visual, new Vector3(-0.14f, 0.4f, 0f), new Vector3(0.22f, 0.8f, 0.24f), pants, false);
-        Util.Prim(PrimitiveType.Cube, "LegR", visual, new Vector3(0.14f, 0.4f, 0f), new Vector3(0.22f, 0.8f, 0.24f), pants, false);
+        Util.Prim(PrimitiveType.Cube, "Hem", visual, new Vector3(0f, 0.72f, 0f), new Vector3(0.62f, 0.1f, 0.37f), shirt * 0.6f, false);
+        Util.Prim(PrimitiveType.Cube, "Shoulders", visual, new Vector3(0f, 1.52f, 0f), new Vector3(0.72f, 0.14f, 0.34f), shirt * 0.85f, false);
+        Util.Prim(PrimitiveType.Cube, "BloodChest", visual, new Vector3(Random.Range(-0.12f, 0.12f), 1.2f, 0.18f), new Vector3(0.28f, 0.3f, 0.02f), blood, false);
+        Util.Prim(PrimitiveType.Cube, "BloodSide", visual, new Vector3(0.31f, 1.0f, 0.04f), new Vector3(0.02f, 0.35f, 0.2f), blood, false);
+        Util.Prim(PrimitiveType.Cube, "Belt", visual, new Vector3(0f, 0.8f, 0f), new Vector3(0.62f, 0.06f, 0.37f), dark, false);
 
-        // arms stretched forward
-        armL = new GameObject("ArmL").transform;
-        armL.SetParent(visual, false);
-        armL.localPosition = new Vector3(-0.38f, 1.5f, 0f);
-        Util.Prim(PrimitiveType.Cube, "Arm", armL, new Vector3(0f, 0f, 0.3f), new Vector3(0.13f, 0.13f, 0.6f), skin, false);
+        // neck and head with jaw, hair and glowing eyes
+        Util.Prim(PrimitiveType.Cube, "Neck", visual, new Vector3(0f, 1.6f, 0.02f), new Vector3(0.14f, 0.12f, 0.14f), skin * 0.9f, false);
+        Util.Prim(PrimitiveType.Sphere, "Head", visual, new Vector3(0f, 1.74f, 0.04f), new Vector3(0.34f, 0.38f, 0.34f), skin, false);
+        Util.Prim(PrimitiveType.Cube, "Jaw", visual, new Vector3(0f, 1.6f, 0.11f), new Vector3(0.2f, 0.08f, 0.16f), blood, false);
+        Util.Prim(PrimitiveType.Cube, "Hair", visual, new Vector3(0f, 1.9f, -0.03f), new Vector3(0.3f, 0.1f, 0.3f), new Color(0.08f, 0.06f, 0.05f), false);
+        Util.GlowPrim(PrimitiveType.Cube, "EyeL", visual, new Vector3(-0.08f, 1.77f, 0.19f), new Vector3(0.07f, 0.05f, 0.04f), eyes);
+        Util.GlowPrim(PrimitiveType.Cube, "EyeR", visual, new Vector3(0.08f, 1.77f, 0.19f), new Vector3(0.07f, 0.05f, 0.04f), eyes);
 
-        armR = new GameObject("ArmR").transform;
-        armR.SetParent(visual, false);
-        armR.localPosition = new Vector3(0.38f, 1.5f, 0f);
-        Util.Prim(PrimitiveType.Cube, "Arm", armR, new Vector3(0f, 0f, 0.3f), new Vector3(0.13f, 0.13f, 0.6f), skin, false);
+        // legs on pivots so they can swing when walking
+        legL = new GameObject("LegL").transform;
+        legL.SetParent(visual, false);
+        legL.localPosition = new Vector3(-0.15f, 0.8f, 0f);
+        Util.Prim(PrimitiveType.Cube, "Leg", legL, new Vector3(0f, -0.4f, 0f), new Vector3(0.22f, 0.8f, 0.24f), pants, false);
+        Util.Prim(PrimitiveType.Cube, "Shoe", legL, new Vector3(0f, -0.75f, 0.06f), new Vector3(0.24f, 0.1f, 0.34f), dark, false);
+
+        legR = new GameObject("LegR").transform;
+        legR.SetParent(visual, false);
+        legR.localPosition = new Vector3(0.15f, 0.8f, 0f);
+        Util.Prim(PrimitiveType.Cube, "Leg", legR, new Vector3(0f, -0.4f, 0f), new Vector3(0.22f, 0.8f, 0.24f), pants * 1.2f, false);
+        Util.Prim(PrimitiveType.Cube, "Shoe", legR, new Vector3(0f, -0.75f, 0.06f), new Vector3(0.24f, 0.1f, 0.34f), dark, false);
+
+        // arms stretched forward, with hands and bloody forearms
+        float armLen = vol ? 0.78f : 0.6f;
+        armL = MakeArm("ArmL", -0.4f, armLen, skin, blood, dark, vol);
+        armR = MakeArm("ArmR", 0.4f, armLen, skin, blood, dark, vol);
+
+        // volatile: hunched, glowing orange veins on the chest
+        if (vol)
+        {
+            Util.GlowPrim(PrimitiveType.Cube, "Vein", visual, new Vector3(0f, 1.25f, 0.18f), new Vector3(0.05f, 0.45f, 0.02f), new Color(1f, 0.45f, 0.05f));
+            Util.GlowPrim(PrimitiveType.Cube, "Vein", visual, new Vector3(-0.15f, 1.15f, 0.18f), new Vector3(0.04f, 0.3f, 0.02f), new Color(1f, 0.45f, 0.05f));
+            Util.GlowPrim(PrimitiveType.Cube, "Vein", visual, new Vector3(0.15f, 1.3f, 0.18f), new Vector3(0.04f, 0.3f, 0.02f), new Color(1f, 0.45f, 0.05f));
+        }
 
         rends = GetComponentsInChildren<Renderer>();
         baseColors = new Color[rends.Length];
         for (int i = 0; i < rends.Length; i++)
             baseColors[i] = rends[i].material.color;
+    }
+
+    Transform MakeArm(string name, float x, float len, Color skin, Color blood, Color dark, bool claws)
+    {
+        Transform pivot = new GameObject(name).transform;
+        pivot.SetParent(visual, false);
+        pivot.localPosition = new Vector3(x, 1.5f, 0f);
+        Util.Prim(PrimitiveType.Cube, "Upper", pivot, new Vector3(0f, 0f, len * 0.25f), new Vector3(0.14f, 0.14f, len * 0.5f), skin, false);
+        Util.Prim(PrimitiveType.Cube, "Fore", pivot, new Vector3(0f, 0f, len * 0.75f), new Vector3(0.12f, 0.12f, len * 0.5f), blood, false);
+        Util.Prim(PrimitiveType.Cube, "Hand", pivot, new Vector3(0f, 0f, len + 0.05f), new Vector3(0.14f, 0.08f, 0.14f), skin * 0.9f, false);
+        if (claws)
+            Util.Prim(PrimitiveType.Cube, "Claws", pivot, new Vector3(0f, 0f, len + 0.17f), new Vector3(0.1f, 0.03f, 0.12f), dark, false);
+        return pivot;
     }
 
     void Update()
@@ -178,7 +223,12 @@ public class Zombie : MonoBehaviour
         float armAngle = -80f + sway * 10f + lunge * 25f;
         armL.localRotation = Quaternion.Euler(armAngle, 0f, 0f);
         armR.localRotation = Quaternion.Euler(armAngle + 5f, 0f, 0f);
-        visual.localRotation = Quaternion.Euler(0f, 0f, speed > 0.1f ? sway * 4f : 0f);
+        // legs swing while walking, volatiles run hunched forward
+        walkT += dt * speed * 2.2f;
+        float legSwing = speed > 0.1f ? Mathf.Sin(walkT) * (isVolatile ? 45f : 28f) : 0f;
+        legL.localRotation = Quaternion.Euler(legSwing, 0f, 0f);
+        legR.localRotation = Quaternion.Euler(-legSwing, 0f, 0f);
+        visual.localRotation = Quaternion.Euler(isVolatile ? 14f : 4f, 0f, speed > 0.1f ? sway * 4f : 0f);
     }
 
     void Face(Vector3 v, float dt)

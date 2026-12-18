@@ -22,7 +22,8 @@ public class GameManager : MonoBehaviour
     float spawnTimer;
     string banner = "";
     float bannerTimer;
-    GUIStyle label, labelRight, big, medium;
+    GUIStyle label, labelRight, big, medium, small;
+    Texture2D vignette;
 
     static readonly Color DayAmbient = new Color(0.55f, 0.55f, 0.5f);
     static readonly Color NightAmbient = new Color(0.09f, 0.1f, 0.16f);
@@ -99,6 +100,13 @@ public class GameManager : MonoBehaviour
 
         foreach (Light l in World.Lamps)
             if (l != null) l.intensity = (1f - Dayness) * 1.6f;
+
+        // lit windows and lamp bulbs glow only when it is dark
+        bool lightsOn = Dayness < 0.4f;
+        foreach (Renderer r in World.LitWindows)
+            if (r != null) r.enabled = lightsOn;
+        foreach (Renderer r in World.LampBulbs)
+            if (r != null) r.enabled = lightsOn;
     }
 
     void RunSpawner()
@@ -151,6 +159,31 @@ public class GameManager : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ HUD
+    static Texture2D MakeVignette()
+    {
+        Texture2D t = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+        t.wrapMode = TextureWrapMode.Clamp;
+        for (int y = 0; y < 64; y++)
+        {
+            for (int x = 0; x < 64; x++)
+            {
+                float dx = (x - 31.5f) / 32f, dy = (y - 31.5f) / 32f;
+                float a = Mathf.Clamp01((Mathf.Sqrt(dx * dx + dy * dy) - 0.45f) / 0.8f);
+                t.SetPixel(x, y, new Color(1f, 1f, 1f, a * a));
+            }
+        }
+        t.Apply();
+        return t;
+    }
+
+    void Vignette(Rect r, Color c)
+    {
+        Color old = GUI.color;
+        GUI.color = c;
+        GUI.DrawTexture(r, vignette);
+        GUI.color = old;
+    }
+
     static void Fill(Rect r, Color c)
     {
         Color old = GUI.color;
@@ -175,6 +208,8 @@ public class GameManager : MonoBehaviour
             big = new GUIStyle(GUI.skin.label) { fontSize = 56, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             big.normal.textColor = Color.white;
             medium = new GUIStyle(big) { fontSize = 28 };
+            small = new GUIStyle(label) { fontSize = 15 };
+            vignette = MakeVignette();
         }
 
         float s = Screen.height / 720f;
@@ -185,18 +220,28 @@ public class GameManager : MonoBehaviour
 
         if (repaint && player != null)
         {
+            // screen-edge darkening (stronger at night) and red flash when hit
+            Vignette(new Rect(0f, 0f, vw, vh), new Color(0f, 0f, 0f, Mathf.Lerp(0.8f, 0.45f, Dayness)));
             if (player.hurt > 0f)
-                Fill(new Rect(0f, 0f, vw, vh), new Color(0.8f, 0f, 0f, Mathf.Clamp01(player.hurt) * 0.45f));
+                Vignette(new Rect(0f, 0f, vw, vh), new Color(0.9f, 0f, 0f, Mathf.Clamp01(player.hurt)));
 
+            // health and stamina bars with labels
             Bar(20f, 20f, 260f, 22f, player.health / 100f, new Color(0.8f, 0.15f, 0.15f));
             Bar(20f, 52f, 260f, 12f, player.stamina / 100f, new Color(0.9f, 0.75f, 0.2f));
 
+            // day/night strip: marker moves along the cycle
+            float tx = vw - 330f, ty = 84f, tw = 310f;
+            Fill(new Rect(tx, ty, tw, 8f), new Color(0f, 0f, 0f, 0.55f));
+            Fill(new Rect(tx, ty, tw * 0.5f, 8f), new Color(0.95f, 0.8f, 0.35f, 0.9f));
+            Fill(new Rect(tx + tw * 0.5f, ty, tw * 0.5f, 8f), new Color(0.2f, 0.25f, 0.5f, 0.9f));
+            Fill(new Rect(tx + tw * clock - 3f, ty - 4f, 6f, 16f), Color.white);
+
             // crosshair
-            Fill(new Rect(vw / 2f - 1f, vh / 2f - 8f, 2f, 16f), new Color(1f, 1f, 1f, 0.7f));
-            Fill(new Rect(vw / 2f - 8f, vh / 2f - 1f, 16f, 2f), new Color(1f, 1f, 1f, 0.7f));
+            Fill(new Rect(vw / 2f - 1f, vh / 2f - 8f, 2f, 16f), new Color(1f, 1f, 1f, 0.75f));
+            Fill(new Rect(vw / 2f - 8f, vh / 2f - 1f, 16f, 2f), new Color(1f, 1f, 1f, 0.75f));
         }
 
-        GUI.Label(new Rect(290f, 15f, 200f, 30f), "HP", label);
+        GUI.Label(new Rect(24f, 66f, 260f, 20f), "HEALTH " + Mathf.CeilToInt(player.health) + "   STAMINA " + Mathf.CeilToInt(player.stamina), small);
         GUI.Label(new Rect(vw - 330f, 14f, 310f, 30f), (IsNight ? "NIGHT" : "DAY") + "   Nights: " + nights, labelRight);
         GUI.Label(new Rect(vw - 330f, 44f, 310f, 30f), "Kills: " + kills, labelRight);
 

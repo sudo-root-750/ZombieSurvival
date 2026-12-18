@@ -7,6 +7,8 @@ public static class World
     public const float Half = 80f;   // map is 160 x 160
 
     public static List<Light> Lamps = new List<Light>();
+    public static List<Renderer> LampBulbs = new List<Renderer>();     // glow only at night
+    public static List<Renderer> LitWindows = new List<Renderer>();   // switched on at night
     static List<Rect> blocks = new List<Rect>();   // footprints (x,z) of solid objects
 
     public static bool IsBlocked(Vector3 p, float margin)
@@ -29,33 +31,84 @@ public static class World
     {
         blocks.Clear();
         Lamps.Clear();
+        LitWindows.Clear();
+        LampBulbs.Clear();
         Transform root = new GameObject("World").transform;
 
-        // Ground and roads
-        Util.Prim(PrimitiveType.Cube, "Ground", root, new Vector3(0, -0.5f, 0),
-                  new Vector3(Half * 2f + 20f, 1f, Half * 2f + 20f), new Color(0.22f, 0.25f, 0.2f), true);
-        Color road = new Color(0.14f, 0.14f, 0.15f);
-        Util.Prim(PrimitiveType.Cube, "RoadX", root, new Vector3(0, 0.01f, 0),
-                  new Vector3(Half * 2f, 0.02f, 10f), road, false);
-        Util.Prim(PrimitiveType.Cube, "RoadZ", root, new Vector3(0, 0.012f, 0),
-                  new Vector3(10f, 0.02f, Half * 2f), road, false);
-
-        // Boundary walls
-        Color wall = new Color(0.1f, 0.1f, 0.11f);
-        float e = Half + 1f;
-        Util.Prim(PrimitiveType.Cube, "WallN", root, new Vector3(0, 2.5f, e), new Vector3(Half * 2f + 4f, 5f, 2f), wall, true);
-        Util.Prim(PrimitiveType.Cube, "WallS", root, new Vector3(0, 2.5f, -e), new Vector3(Half * 2f + 4f, 5f, 2f), wall, true);
-        Util.Prim(PrimitiveType.Cube, "WallE", root, new Vector3(e, 2.5f, 0), new Vector3(2f, 5f, Half * 2f + 4f), wall, true);
-        Util.Prim(PrimitiveType.Cube, "WallW", root, new Vector3(-e, 2.5f, 0), new Vector3(2f, 5f, Half * 2f + 4f), wall, true);
-
+        BuildGround(root);
         BuildBuildings(root);
         BuildCars(root);
         BuildCrates(root);
         BuildLamps(root);
+        BuildDecor(root);
+    }
+
+    static void BuildGround(Transform root)
+    {
+        // textured ground
+        Texture2D dirt = Util.Noise("dirt", new Color(0.16f, 0.17f, 0.12f), new Color(0.32f, 0.3f, 0.2f), 6f, 0.12f, 1);
+        GameObject ground = Util.Prim(PrimitiveType.Cube, "Ground", root, new Vector3(0, -0.5f, 0),
+                                      new Vector3(Half * 2f + 20f, 1f, Half * 2f + 20f), Color.white, true);
+        Util.Texture(ground, dirt, 32f, 32f);
+
+        // asphalt roads
+        Texture2D asphalt = Util.Noise("asphalt", new Color(0.09f, 0.09f, 0.1f), new Color(0.2f, 0.2f, 0.21f), 8f, 0.2f, 2);
+        GameObject rx = Util.Prim(PrimitiveType.Cube, "RoadX", root, new Vector3(0, 0.01f, 0), new Vector3(Half * 2f, 0.02f, 10f), Color.white, false);
+        Util.Texture(rx, asphalt, 28f, 2f);
+        GameObject rz = Util.Prim(PrimitiveType.Cube, "RoadZ", root, new Vector3(0, 0.012f, 0), new Vector3(10f, 0.02f, Half * 2f), Color.white, false);
+        Util.Texture(rz, asphalt, 2f, 28f);
+
+        // dashed lane markings
+        Color paint = new Color(0.8f, 0.72f, 0.3f);
+        for (float t = -Half + 4f; t < Half - 2f; t += 8f)
+        {
+            if (Mathf.Abs(t) < 6f) continue;
+            Util.Prim(PrimitiveType.Cube, "Mark", root, new Vector3(t, 0.025f, 0f), new Vector3(3f, 0.01f, 0.2f), paint, false);
+            Util.Prim(PrimitiveType.Cube, "Mark", root, new Vector3(0f, 0.027f, t), new Vector3(0.2f, 0.01f, 3f), paint, false);
+        }
+
+        // curbs / sidewalks along both roads (low enough to step onto)
+        Texture2D concrete = Util.Noise("concrete", new Color(0.35f, 0.35f, 0.33f), new Color(0.55f, 0.54f, 0.5f), 5f, 0.18f, 3);
+        float len = Half * 2f;
+        for (int side = -1; side <= 1; side += 2)
+        {
+            GameObject a = Util.Prim(PrimitiveType.Cube, "CurbX", root, new Vector3(0f, 0.075f, side * 5.6f), new Vector3(len, 0.15f, 1.2f), Color.white, false);
+            Util.Texture(a, concrete, 40f, 1f);
+            GameObject b = Util.Prim(PrimitiveType.Cube, "CurbZ", root, new Vector3(side * 5.6f, 0.075f, 0f), new Vector3(1.2f, 0.15f, len), Color.white, false);
+            Util.Texture(b, concrete, 1f, 40f);
+        }
+
+        // boundary walls with a darker cap
+        Texture2D wallTex = Util.Noise("wall", new Color(0.18f, 0.18f, 0.18f), new Color(0.34f, 0.33f, 0.31f), 4f, 0.2f, 4);
+        float e = Half + 1f;
+        float l = Half * 2f + 4f;
+        MakeWall(root, new Vector3(0, 2.5f, e), new Vector3(l, 5f, 2f), wallTex);
+        MakeWall(root, new Vector3(0, 2.5f, -e), new Vector3(l, 5f, 2f), wallTex);
+        MakeWall(root, new Vector3(e, 2.5f, 0), new Vector3(2f, 5f, l), wallTex);
+        MakeWall(root, new Vector3(-e, 2.5f, 0), new Vector3(2f, 5f, l), wallTex);
+    }
+
+    static void MakeWall(Transform root, Vector3 pos, Vector3 size, Texture2D tex)
+    {
+        GameObject w = Util.Prim(PrimitiveType.Cube, "Wall", root, pos, size, Color.white, true);
+        Util.Texture(w, tex, Mathf.Max(size.x, size.z) / 5f, 1f);
+        Util.Prim(PrimitiveType.Cube, "WallCap", root, pos + new Vector3(0f, size.y / 2f + 0.15f, 0f),
+                  new Vector3(size.x + 0.3f, 0.3f, size.z + 0.3f), new Color(0.08f, 0.08f, 0.08f), false);
     }
 
     static void BuildBuildings(Transform root)
     {
+        Texture2D[] wallTex =
+        {
+            Util.Noise("bwall1", new Color(0.26f, 0.25f, 0.23f), new Color(0.5f, 0.48f, 0.43f), 5f, 0.22f, 10),
+            Util.Noise("bwall2", new Color(0.27f, 0.14f, 0.11f), new Color(0.5f, 0.29f, 0.22f), 7f, 0.3f, 11),
+            Util.Noise("bwall3", new Color(0.2f, 0.23f, 0.25f), new Color(0.4f, 0.43f, 0.45f), 5f, 0.2f, 12)
+        };
+        Color roofColor = new Color(0.1f, 0.1f, 0.11f);
+        Color glass = new Color(0.05f, 0.07f, 0.1f);
+        Color sill = new Color(0.55f, 0.55f, 0.52f);
+        Color litColor = new Color(1f, 0.78f, 0.35f);
+
         int placed = 0;
         int tries = 0;
         while (placed < 22 && tries++ < 600)
@@ -77,34 +130,69 @@ public static class World
             if (!free) continue;
 
             bool climbable = Random.value < 0.3f;
-            float h = climbable ? 3f : Random.Range(4f, 11f);
-            float g = Random.Range(0.32f, 0.5f);
-            Color c = new Color(g, g * 0.97f, g * 0.92f);
+            float h = climbable ? 3f : Random.Range(5f, 12f);
+            Transform b = new GameObject("Building").transform;
+            b.SetParent(root, false);
 
-            Util.Prim(PrimitiveType.Cube, "Building", root, new Vector3(x, h / 2f, z), new Vector3(w, h, d), c, true);
+            // main block with a random wall texture and slight tint
+            float tint = Random.Range(0.8f, 1.1f);
+            GameObject body = Util.Prim(PrimitiveType.Cube, "Body", b, new Vector3(x, h / 2f, z),
+                                        new Vector3(w, h, d), new Color(tint, tint, tint), true);
+            Util.Texture(body, wallTex[Random.Range(0, wallTex.Length)], w / 4f, h / 4f);
             AddBlock(x, z, w, d);
 
-            // dark windows on the front and back faces
-            if (h > 5f)
+            // roof slab and (on tall buildings) a parapet around the edge
+            Util.SharedPrim(PrimitiveType.Cube, "Roof", b, new Vector3(x, h + 0.08f, z), new Vector3(w + 0.3f, 0.16f, d + 0.3f), roofColor, false);
+            if (!climbable)
             {
-                Color glass = new Color(0.04f, 0.05f, 0.07f);
-                for (int i = -2; i <= 2; i++)
+                float ph = 0.7f;
+                Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x, h + ph / 2f, z + d / 2f), new Vector3(w + 0.3f, ph, 0.25f), sill, false);
+                Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x, h + ph / 2f, z - d / 2f), new Vector3(w + 0.3f, ph, 0.25f), sill, false);
+                Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x + w / 2f, h + ph / 2f, z), new Vector3(0.25f, ph, d), sill, false);
+                Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x - w / 2f, h + ph / 2f, z), new Vector3(0.25f, ph, d), sill, false);
+                // rooftop machinery
+                Util.SharedPrim(PrimitiveType.Cube, "AC", b, new Vector3(x + Random.Range(-w / 4f, w / 4f), h + 0.7f, z + Random.Range(-d / 4f, d / 4f)),
+                                new Vector3(1.6f, 1.0f, 1.2f), new Color(0.3f, 0.32f, 0.33f), false);
+            }
+
+            // door on the -z face
+            float dx = x + Random.Range(-w / 4f, w / 4f);
+            Util.SharedPrim(PrimitiveType.Cube, "DoorFrame", b, new Vector3(dx, 1.2f, z - d / 2f - 0.04f), new Vector3(1.9f, 2.5f, 0.12f), sill, false);
+            Util.SharedPrim(PrimitiveType.Cube, "Door", b, new Vector3(dx, 1.1f, z - d / 2f - 0.09f), new Vector3(1.5f, 2.2f, 0.1f), new Color(0.16f, 0.1f, 0.07f), false);
+
+            // rows of windows, a few of them lit at night
+            int floors = Mathf.Max(1, Mathf.FloorToInt((h - 1f) / 3.2f));
+            if (climbable) floors = 0;
+            for (int f = 0; f < floors; f++)
+            {
+                float wy = 2.6f + f * 3.2f;
+                for (int i = -1; i <= 1; i++)
                 {
-                    float wx = x + i * (w / 5f);
-                    Util.Prim(PrimitiveType.Cube, "Window", root, new Vector3(wx, h * 0.6f, z + d / 2f + 0.02f), new Vector3(1.2f, 1.4f, 0.05f), glass, false);
-                    Util.Prim(PrimitiveType.Cube, "Window", root, new Vector3(wx, h * 0.6f, z - d / 2f - 0.02f), new Vector3(1.2f, 1.4f, 0.05f), glass, false);
+                    float wx = x + i * (w / 3.4f);
+                    for (int face = -1; face <= 1; face += 2)
+                    {
+                        float wz = z + face * (d / 2f + 0.03f);
+                        bool lit = Random.value < 0.2f;
+                        GameObject win = Util.SharedPrim(PrimitiveType.Cube, "Window", b, new Vector3(wx, wy, wz),
+                                                         new Vector3(1.3f, 1.5f, 0.06f), lit ? litColor : glass, lit);
+                        if (lit) LitWindows.Add(win.GetComponent<Renderer>());
+                        Util.SharedPrim(PrimitiveType.Cube, "Sill", b, new Vector3(wx, wy - 0.85f, wz + face * 0.06f),
+                                        new Vector3(1.6f, 0.12f, 0.2f), sill, false);
+                    }
                 }
             }
 
             // stairs made of blocks so the player can climb a low roof
             if (climbable)
             {
+                Texture2D stepTex = Util.Noise("step", new Color(0.25f, 0.24f, 0.22f), new Color(0.45f, 0.43f, 0.4f), 4f, 0.2f, 13);
                 float side = Random.value < 0.5f ? 1f : -1f;
                 for (int k = 0; k < 3; k++)
                 {
                     float sh = 3f - k;
                     float cx = x + side * (w / 2f + 0.75f + k * 1.5f);
-                    Util.Prim(PrimitiveType.Cube, "Step", root, new Vector3(cx, sh / 2f, z), new Vector3(1.5f, sh, 2.5f), new Color(0.3f, 0.28f, 0.26f), true);
+                    GameObject step = Util.Prim(PrimitiveType.Cube, "Step", b, new Vector3(cx, sh / 2f, z), new Vector3(1.5f, sh, 2.5f), Color.white, true);
+                    Util.Texture(step, stepTex, 1f, sh / 1.5f);
                     AddBlock(cx, z, 1.5f, 2.5f);
                 }
             }
@@ -119,6 +207,10 @@ public static class World
             new Color(0.5f, 0.1f, 0.1f), new Color(0.15f, 0.2f, 0.4f),
             new Color(0.35f, 0.35f, 0.37f), new Color(0.3f, 0.3f, 0.12f)
         };
+        Color glass = new Color(0.05f, 0.07f, 0.1f);
+        Color tire = new Color(0.04f, 0.04f, 0.04f);
+        Texture2D rust = Util.Noise("rust", new Color(0.55f, 0.5f, 0.45f), new Color(1f, 0.9f, 0.8f), 6f, 0.3f, 20);
+
         int placed = 0;
         int tries = 0;
         while (placed < 14 && tries++ < 300)
@@ -131,9 +223,32 @@ public static class World
             car.position = p;
             car.rotation = Quaternion.Euler(0, Random.value < 0.5f ? 0f : 90f, 0);
             Color c = colors[Random.Range(0, colors.Length)];
-            Util.Prim(PrimitiveType.Cube, "Body", car, new Vector3(0, 0.7f, 0), new Vector3(1.9f, 0.8f, 4.2f), c, true);
-            Util.Prim(PrimitiveType.Cube, "Cab", car, new Vector3(0, 1.4f, -0.2f), new Vector3(1.7f, 0.7f, 2.0f), c * 0.8f, true);
-            Util.Prim(PrimitiveType.Cube, "Wheels", car, new Vector3(0, 0.3f, 0), new Vector3(2.0f, 0.5f, 3.2f), new Color(0.05f, 0.05f, 0.05f), false);
+
+            GameObject body = Util.Prim(PrimitiveType.Cube, "Body", car, new Vector3(0, 0.75f, 0), new Vector3(1.9f, 0.7f, 4.2f), c, true);
+            Util.Texture(body, rust, 1f, 2f);
+            GameObject cab = Util.Prim(PrimitiveType.Cube, "Cab", car, new Vector3(0, 1.36f, -0.2f), new Vector3(1.7f, 0.6f, 2.0f), c * 0.85f, true);
+            Util.Texture(cab, rust, 1f, 1f);
+
+            // windows, lights, bumpers
+            Util.SharedPrim(PrimitiveType.Cube, "WindowSide", car, new Vector3(0f, 1.38f, -0.2f), new Vector3(1.74f, 0.42f, 1.6f), glass, false);
+            Util.SharedPrim(PrimitiveType.Cube, "WindowFront", car, new Vector3(0f, 1.36f, 0.78f), new Vector3(1.5f, 0.45f, 0.06f), glass, false);
+            Util.SharedPrim(PrimitiveType.Cube, "Head", car, new Vector3(-0.65f, 0.8f, 2.11f), new Vector3(0.4f, 0.18f, 0.05f), new Color(0.9f, 0.9f, 0.75f), false);
+            Util.SharedPrim(PrimitiveType.Cube, "Head", car, new Vector3(0.65f, 0.8f, 2.11f), new Vector3(0.4f, 0.18f, 0.05f), new Color(0.9f, 0.9f, 0.75f), false);
+            Util.SharedPrim(PrimitiveType.Cube, "Tail", car, new Vector3(-0.65f, 0.8f, -2.11f), new Vector3(0.4f, 0.18f, 0.05f), new Color(0.6f, 0.05f, 0.05f), false);
+            Util.SharedPrim(PrimitiveType.Cube, "Tail", car, new Vector3(0.65f, 0.8f, -2.11f), new Vector3(0.4f, 0.18f, 0.05f), new Color(0.6f, 0.05f, 0.05f), false);
+            Util.SharedPrim(PrimitiveType.Cube, "Bumper", car, new Vector3(0f, 0.5f, 2.12f), new Vector3(1.95f, 0.18f, 0.12f), new Color(0.15f, 0.15f, 0.15f), false);
+            Util.SharedPrim(PrimitiveType.Cube, "Bumper", car, new Vector3(0f, 0.5f, -2.12f), new Vector3(1.95f, 0.18f, 0.12f), new Color(0.15f, 0.15f, 0.15f), false);
+
+            // four wheels
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                for (int sz = -1; sz <= 1; sz += 2)
+                {
+                    GameObject wheel = Util.SharedPrim(PrimitiveType.Cylinder, "Wheel", car, new Vector3(sx * 0.95f, 0.34f, sz * 1.35f), new Vector3(0.68f, 0.12f, 0.68f), tire, false);
+                    wheel.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                }
+            }
+
             AddBlock(p.x, p.z, 4.6f, 4.6f);
             placed++;
         }
@@ -141,6 +256,8 @@ public static class World
 
     static void BuildCrates(Transform root)
     {
+        Texture2D wood = Util.Noise("wood", new Color(0.2f, 0.12f, 0.06f), new Color(0.48f, 0.32f, 0.16f), 3f, 0.25f, 30);
+        Color strap = new Color(0.12f, 0.08f, 0.05f);
         int placed = 0;
         int tries = 0;
         while (placed < 30 && tries++ < 300)
@@ -149,10 +266,80 @@ public static class World
             if (p.magnitude < 7f || IsBlocked(p, 1.5f)) continue;
 
             float h = Random.value < 0.5f ? 1f : 1.5f;
-            Util.Prim(PrimitiveType.Cube, "Crate", root, new Vector3(p.x, h / 2f, p.z),
-                      new Vector3(1.2f, h, 1.2f), new Color(0.38f, 0.26f, 0.14f), true);
-            AddBlock(p.x, p.z, 1.2f, 1.2f);
+            Transform crate = new GameObject("Crate").transform;
+            crate.SetParent(root, false);
+            crate.position = new Vector3(p.x, 0f, p.z);
+            crate.rotation = Quaternion.Euler(0f, Random.Range(0f, 90f), 0f);
+
+            GameObject box = Util.Prim(PrimitiveType.Cube, "Box", crate, new Vector3(0f, h / 2f, 0f), new Vector3(1.2f, h, 1.2f), Color.white, true);
+            Util.Texture(box, wood, 1f, 1f);
+            // dark straps on the edges
+            Util.SharedPrim(PrimitiveType.Cube, "Strap", crate, new Vector3(0f, h / 2f, 0f), new Vector3(1.24f, 0.12f, 1.24f), strap, false);
+            Util.SharedPrim(PrimitiveType.Cube, "Strap", crate, new Vector3(0f, h * 0.15f, 0f), new Vector3(1.24f, 0.1f, 1.24f), strap, false);
+            AddBlock(p.x, p.z, 1.4f, 1.4f);
             placed++;
+        }
+    }
+
+    // barrels, dead trees, blood and trash to make the streets feel abandoned
+    static void BuildDecor(Transform root)
+    {
+        Color[] barrelColors = { new Color(0.5f, 0.12f, 0.1f), new Color(0.12f, 0.25f, 0.45f), new Color(0.3f, 0.3f, 0.12f) };
+        Texture2D bark = Util.Noise("bark", new Color(0.08f, 0.06f, 0.05f), new Color(0.22f, 0.17f, 0.13f), 3f, 0.25f, 40);
+
+        // barrels
+        int n = 0, tries = 0;
+        while (n < 18 && tries++ < 300)
+        {
+            Vector3 p = new Vector3(Random.Range(-Half + 4f, Half - 4f), 0f, Random.Range(-Half + 4f, Half - 4f));
+            if (p.magnitude < 7f || IsBlocked(p, 1f)) continue;
+            Color c = barrelColors[Random.Range(0, barrelColors.Length)];
+            GameObject barrel = Util.Prim(PrimitiveType.Cylinder, "Barrel", root, new Vector3(p.x, 0.5f, p.z), new Vector3(0.7f, 0.5f, 0.7f), c, true);
+            Util.SharedPrim(PrimitiveType.Cylinder, "Band", root, new Vector3(p.x, 0.75f, p.z), new Vector3(0.74f, 0.04f, 0.74f), new Color(0.1f, 0.1f, 0.1f), false);
+            Util.SharedPrim(PrimitiveType.Cylinder, "Band", root, new Vector3(p.x, 0.25f, p.z), new Vector3(0.74f, 0.04f, 0.74f), new Color(0.1f, 0.1f, 0.1f), false);
+            AddBlock(p.x, p.z, 0.8f, 0.8f);
+            n++;
+        }
+
+        // dead trees
+        n = 0; tries = 0;
+        while (n < 16 && tries++ < 300)
+        {
+            Vector3 p = new Vector3(Random.Range(-Half + 4f, Half - 4f), 0f, Random.Range(-Half + 4f, Half - 4f));
+            if (p.magnitude < 9f || IsBlocked(p, 2f)) continue;
+            float h = Random.Range(3.5f, 6f);
+            GameObject trunk = Util.Prim(PrimitiveType.Cylinder, "Trunk", root, new Vector3(p.x, h / 2f, p.z), new Vector3(0.35f, h / 2f, 0.35f), Color.white, true);
+            Util.Texture(trunk, bark, 1f, 2f);
+            for (int i = 0; i < 4; i++)
+            {
+                float y = h * Random.Range(0.55f, 0.95f);
+                float yaw = Random.Range(0f, 360f);
+                GameObject br = Util.SharedPrim(PrimitiveType.Cylinder, "Branch", root, new Vector3(p.x, y, p.z), new Vector3(0.12f, 1.1f, 0.12f), new Color(0.13f, 0.1f, 0.08f), false);
+                br.transform.rotation = Quaternion.Euler(0f, yaw, 55f) ;
+                br.transform.position = new Vector3(p.x, y, p.z) + br.transform.up * 0.8f;
+            }
+            AddBlock(p.x, p.z, 0.8f, 0.8f);
+            n++;
+        }
+
+        // blood splats on the ground (flat dark red discs, no collider)
+        for (int i = 0; i < 40; i++)
+        {
+            Vector3 p = new Vector3(Random.Range(-Half + 3f, Half - 3f), 0.035f, Random.Range(-Half + 3f, Half - 3f));
+            if (p.magnitude < 5f || IsBlocked(p, 0f)) continue;
+            float r = Random.Range(0.5f, 1.6f);
+            Color blood = new Color(Random.Range(0.25f, 0.4f), 0.02f, 0.02f);
+            Util.SharedPrim(PrimitiveType.Cylinder, "Blood", root, p, new Vector3(r, 0.005f, r * Random.Range(0.6f, 1f)), blood, false);
+        }
+
+        // trash piles
+        for (int i = 0; i < 25; i++)
+        {
+            Vector3 p = new Vector3(Random.Range(-Half + 3f, Half - 3f), 0f, Random.Range(-Half + 3f, Half - 3f));
+            if (p.magnitude < 6f || IsBlocked(p, 0.5f)) continue;
+            float g = Random.Range(0.1f, 0.3f);
+            GameObject t = Util.SharedPrim(PrimitiveType.Cube, "Trash", root, new Vector3(p.x, 0.12f, p.z), new Vector3(Random.Range(0.4f, 1f), 0.25f, Random.Range(0.4f, 1f)), new Color(g, g, g * 0.9f), false);
+            t.transform.rotation = Quaternion.Euler(0f, Random.Range(0f, 180f), 0f);
         }
     }
 
@@ -161,22 +348,29 @@ public static class World
         float[] spots = { -60f, -30f, 30f, 60f };
         foreach (float s in spots)
         {
-            MakeLamp(root, new Vector3(6.5f, 0f, s));
-            MakeLamp(root, new Vector3(s, 0f, -6.5f));
+            MakeLamp(root, new Vector3(6.8f, 0f, s), -1f);
+            MakeLamp(root, new Vector3(s, 0f, -6.8f), 0f);
         }
     }
 
-    static void MakeLamp(Transform root, Vector3 p)
+    static void MakeLamp(Transform root, Vector3 p, float armDir)
     {
-        Util.Prim(PrimitiveType.Cylinder, "LampPost", root, new Vector3(p.x, 2.5f, p.z), new Vector3(0.18f, 2.5f, 0.18f), new Color(0.12f, 0.12f, 0.12f), true);
-        GameObject bulb = Util.Prim(PrimitiveType.Sphere, "LampBulb", root, new Vector3(p.x, 5.1f, p.z), new Vector3(0.5f, 0.5f, 0.5f), new Color(1f, 0.9f, 0.6f), false);
+        Color metal = new Color(0.1f, 0.1f, 0.11f);
+        Util.Prim(PrimitiveType.Cylinder, "LampPost", root, new Vector3(p.x, 2.6f, p.z), new Vector3(0.16f, 2.6f, 0.16f), metal, true);
+        Util.SharedPrim(PrimitiveType.Cylinder, "LampBase", root, new Vector3(p.x, 0.2f, p.z), new Vector3(0.4f, 0.2f, 0.4f), metal, false);
+        Vector3 head = new Vector3(p.x + armDir * 0.6f, 5.25f, p.z + (armDir == 0f ? 0.6f : 0f));
+        Util.SharedPrim(PrimitiveType.Cube, "LampArm", root, new Vector3((p.x + head.x) / 2f, 5.25f, (p.z + head.z) / 2f),
+                        new Vector3(armDir == 0f ? 0.1f : 0.8f, 0.1f, armDir == 0f ? 0.8f : 0.1f), metal, false);
+        GameObject bulb = Util.SharedPrim(PrimitiveType.Sphere, "LampBulb", root, head + Vector3.down * 0.15f, new Vector3(0.5f, 0.3f, 0.5f), new Color(1f, 0.9f, 0.6f), true);
+
         Light l = bulb.AddComponent<Light>();
         l.type = LightType.Point;
-        l.color = new Color(1f, 0.85f, 0.55f);
+        l.color = new Color(1f, 0.82f, 0.5f);
         l.range = 16f;
         l.intensity = 0f;
         l.shadows = LightShadows.None;
         Lamps.Add(l);
+        LampBulbs.Add(bulb.GetComponent<Renderer>());
         AddBlock(p.x, p.z, 0.4f, 0.4f);
     }
 }

@@ -2,6 +2,15 @@
 
 A small 3D first-person survival game in the style of Dying Light, built with Unity 2022.3 LTS. No external assets: the whole world is generated from code.
 
+## 🎨 Visuals
+
+- Procedural textures (asphalt, concrete, brick, wood, bark) generated in code, no external assets
+- Roads with lane markings and curbs, buildings with roofs, parapets, doors and rows of windows
+- Windows and street lamps light up at night; flashlight, fog and screen vignette add atmosphere
+- Detailed cars, crates, barrels, dead trees, blood splats and trash
+- Zombies with random builds, torn clothes, wounds, swinging legs and glowing eyes; volatiles are hunched with glowing veins
+- HUD with health and stamina bars and a day/night strip
+
 ## 🎮 Gameplay
 
 - Survive in a ruined city with a baseball bat and a flashlight.
