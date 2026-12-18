@@ -12,10 +12,11 @@ public class TouchInput : MonoBehaviour
     public Vector2 move;
     public Vector2 look;
     public bool attack, sprint, jumpDown;
+    public bool swapDown, bagDown, healDown, useDown;   // one-shot buttons
 
     int stickId = -1, lookId = -1, attackId = -1, sprintId = -1;
     Vector2 stickOrigin, stickPos;
-    Rect rAttack, rJump, rSprint;
+    Rect rAttack, rJump, rSprint, rBag, rSwap, rHeal, rUse;
     GUIStyle btnStyle;
 
     float Scale { get { return Screen.height / 720f; } }
@@ -25,6 +26,10 @@ public class TouchInput : MonoBehaviour
         rAttack = new Rect(vw - 190f, 490f, 150f, 150f);
         rJump = new Rect(vw - 350f, 560f, 110f, 110f);
         rSprint = new Rect(vw - 350f, 430f, 110f, 110f);
+        rBag = new Rect(vw - 330f, 110f, 72f, 60f);
+        rSwap = new Rect(vw - 250f, 110f, 72f, 60f);
+        rHeal = new Rect(vw - 170f, 110f, 72f, 60f);
+        rUse = new Rect(vw - 90f, 110f, 72f, 60f);
     }
 
     Vector2 ToVirtual(Vector2 p)
@@ -36,11 +41,19 @@ public class TouchInput : MonoBehaviour
     {
         move = Vector2.zero;
         look = Vector2.zero;
-        jumpDown = false;
+        jumpDown = swapDown = bagDown = healDown = useDown = false;
         if (!Active)
         {
             attack = false;
             sprint = false;
+            return;
+        }
+
+        // while the inventory is open the IMGUI buttons handle touches
+        if (GameManager.Instance != null && GameManager.Instance.inventoryOpen)
+        {
+            stickId = lookId = attackId = sprintId = -1;
+            attack = sprint = false;
             return;
         }
 
@@ -56,6 +69,10 @@ public class TouchInput : MonoBehaviour
             {
                 if (rAttack.Contains(v)) attackId = t.fingerId;
                 else if (rJump.Contains(v)) jumpDown = true;
+                else if (rBag.Contains(v)) bagDown = true;
+                else if (rSwap.Contains(v)) swapDown = true;
+                else if (rHeal.Contains(v)) healDown = true;
+                else if (rUse.Contains(v)) useDown = true;
                 else if (rSprint.Contains(v)) sprintId = t.fingerId;
                 else if (v.x < vw * 0.4f)
                 {
@@ -104,7 +121,7 @@ public class TouchInput : MonoBehaviour
         {
             btnStyle = new GUIStyle(GUI.skin.label);
             btnStyle.alignment = TextAnchor.MiddleCenter;
-            btnStyle.fontSize = 24;
+            btnStyle.fontSize = 20;
             btnStyle.fontStyle = FontStyle.Bold;
             btnStyle.normal.textColor = Color.white;
         }
@@ -118,6 +135,10 @@ public class TouchInput : MonoBehaviour
         DrawButton(rAttack, "ATTACK", attackId != -1);
         DrawButton(rJump, "JUMP", false);
         DrawButton(rSprint, "RUN", sprintId != -1);
+        DrawButton(rBag, "BAG", false);
+        DrawButton(rSwap, "SWAP", false);
+        DrawButton(rHeal, "HEAL", false);
+        DrawButton(rUse, "USE", false);
     }
 
     void DrawButton(Rect r, string text, bool pressed)

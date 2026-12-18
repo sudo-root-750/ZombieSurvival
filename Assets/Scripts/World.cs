@@ -7,6 +7,16 @@ public static class World
     public const float Half = 80f;   // map is 160 x 160
 
     public static List<Light> Lamps = new List<Light>();
+    public class Ladder
+    {
+        public Vector3 pos;       // base of the ladder on the wall
+        public Vector3 normal;    // points away from the wall
+        public float height;      // roof level to climb to
+    }
+
+    public static List<Ladder> Ladders = new List<Ladder>();
+    public static List<Light> InteriorLights = new List<Light>();   // inside buildings
+    public static List<Vector3> InteriorSpots = new List<Vector3>(); // where zombies wait indoors
     public static List<Renderer> LampBulbs = new List<Renderer>();     // glow only at night
     public static List<Renderer> LitWindows = new List<Renderer>();   // switched on at night
     static List<Rect> blocks = new List<Rect>();   // footprints (x,z) of solid objects
@@ -22,6 +32,19 @@ public static class World
         return false;
     }
 
+    // Is the player standing at a ladder and facing the wall?
+    public static Ladder FindLadder(Vector3 p, Vector3 forward)
+    {
+        foreach (Ladder l in Ladders)
+        {
+            Vector3 d = p - (l.pos + l.normal * 0.55f);
+            d.y = 0f;
+            if (d.magnitude < 0.9f && p.y < l.height && Vector3.Dot(forward, -l.normal) > 0.2f)
+                return l;
+        }
+        return null;
+    }
+
     static void AddBlock(float x, float z, float w, float d)
     {
         blocks.Add(new Rect(x - w / 2f, z - d / 2f, w, d));
@@ -33,6 +56,10 @@ public static class World
         Lamps.Clear();
         LitWindows.Clear();
         LampBulbs.Clear();
+        Ladders.Clear();
+        InteriorLights.Clear();
+        InteriorSpots.Clear();
+        LootChest.All.Clear();
         Transform root = new GameObject("World").transform;
 
         BuildGround(root);
@@ -96,6 +123,13 @@ public static class World
                   new Vector3(size.x + 0.3f, 0.3f, size.z + 0.3f), new Color(0.08f, 0.08f, 0.08f), false);
     }
 
+    // one wall piece of a building (textured, solid)
+    static void WallPart(Transform b, Vector3 pos, Vector3 size, Texture2D tex, float tint)
+    {
+        GameObject w = Util.Prim(PrimitiveType.Cube, "Wall", b, pos, size, new Color(tint, tint, tint), true);
+        Util.Texture(w, tex, Mathf.Max(size.x, size.z) / 4f, size.y / 4f);
+    }
+
     static void BuildBuildings(Transform root)
     {
         Texture2D[] wallTex =
@@ -104,17 +138,20 @@ public static class World
             Util.Noise("bwall2", new Color(0.27f, 0.14f, 0.11f), new Color(0.5f, 0.29f, 0.22f), 7f, 0.3f, 11),
             Util.Noise("bwall3", new Color(0.2f, 0.23f, 0.25f), new Color(0.4f, 0.43f, 0.45f), 5f, 0.2f, 12)
         };
+        Texture2D floorTex = Util.Noise("floor", new Color(0.12f, 0.1f, 0.08f), new Color(0.3f, 0.26f, 0.2f), 6f, 0.25f, 50);
         Color roofColor = new Color(0.1f, 0.1f, 0.11f);
         Color glass = new Color(0.05f, 0.07f, 0.1f);
         Color sill = new Color(0.55f, 0.55f, 0.52f);
         Color litColor = new Color(1f, 0.78f, 0.35f);
+        Color ladderColor = new Color(0.62f, 0.5f, 0.2f);
+        Color furniture = new Color(0.3f, 0.2f, 0.12f);
 
         int placed = 0;
         int tries = 0;
-        while (placed < 22 && tries++ < 600)
+        while (placed < 20 && tries++ < 600)
         {
-            float w = Random.Range(7f, 14f);
-            float d = Random.Range(7f, 14f);
+            float w = Random.Range(8f, 14f);
+            float d = Random.Range(8f, 14f);
             float x = Random.Range(-Half + w / 2f + 3f, Half - w / 2f - 3f);
             float z = Random.Range(-Half + d / 2f + 3f, Half - d / 2f - 3f);
 
@@ -129,48 +166,73 @@ public static class World
             }
             if (!free) continue;
 
-            bool climbable = Random.value < 0.3f;
-            float h = climbable ? 3f : Random.Range(5f, 12f);
+            float h = Random.Range(5f, 11f);
+            float t = 0.4f;                                  // wall thickness
+            float tint = Random.Range(0.8f, 1.1f);
+            Texture2D tex = wallTex[Random.Range(0, wallTex.Length)];
             Transform b = new GameObject("Building").transform;
             b.SetParent(root, false);
-
-            // main block with a random wall texture and slight tint
-            float tint = Random.Range(0.8f, 1.1f);
-            GameObject body = Util.Prim(PrimitiveType.Cube, "Body", b, new Vector3(x, h / 2f, z),
-                                        new Vector3(w, h, d), new Color(tint, tint, tint), true);
-            Util.Texture(body, wallTex[Random.Range(0, wallTex.Length)], w / 4f, h / 4f);
             AddBlock(x, z, w, d);
 
-            // roof slab and (on tall buildings) a parapet around the edge
-            Util.SharedPrim(PrimitiveType.Cube, "Roof", b, new Vector3(x, h + 0.08f, z), new Vector3(w + 0.3f, 0.16f, d + 0.3f), roofColor, false);
-            if (!climbable)
-            {
-                float ph = 0.7f;
-                Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x, h + ph / 2f, z + d / 2f), new Vector3(w + 0.3f, ph, 0.25f), sill, false);
-                Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x, h + ph / 2f, z - d / 2f), new Vector3(w + 0.3f, ph, 0.25f), sill, false);
-                Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x + w / 2f, h + ph / 2f, z), new Vector3(0.25f, ph, d), sill, false);
-                Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x - w / 2f, h + ph / 2f, z), new Vector3(0.25f, ph, d), sill, false);
-                // rooftop machinery
-                Util.SharedPrim(PrimitiveType.Cube, "AC", b, new Vector3(x + Random.Range(-w / 4f, w / 4f), h + 0.7f, z + Random.Range(-d / 4f, d / 4f)),
-                                new Vector3(1.6f, 1.0f, 1.2f), new Color(0.3f, 0.32f, 0.33f), false);
-            }
+            // floor
+            GameObject floor = Util.Prim(PrimitiveType.Cube, "Floor", b, new Vector3(x, 0.05f, z), new Vector3(w - 0.2f, 0.1f, d - 0.2f), Color.white, true);
+            Util.Texture(floor, floorTex, w / 3f, d / 3f);
 
-            // door on the -z face
+            // walls: back (+z), east (+x), west (-x)
+            WallPart(b, new Vector3(x, h / 2f, z + d / 2f - t / 2f), new Vector3(w, h, t), tex, tint);
+            WallPart(b, new Vector3(x + w / 2f - t / 2f, h / 2f, z), new Vector3(t, h, d - 2f * t), tex, tint);
+            WallPart(b, new Vector3(x - w / 2f + t / 2f, h / 2f, z), new Vector3(t, h, d - 2f * t), tex, tint);
+
+            // front wall (-z) with a doorway you can walk through
             float dx = x + Random.Range(-w / 4f, w / 4f);
-            Util.SharedPrim(PrimitiveType.Cube, "DoorFrame", b, new Vector3(dx, 1.2f, z - d / 2f - 0.04f), new Vector3(1.9f, 2.5f, 0.12f), sill, false);
-            Util.SharedPrim(PrimitiveType.Cube, "Door", b, new Vector3(dx, 1.1f, z - d / 2f - 0.09f), new Vector3(1.5f, 2.2f, 0.1f), new Color(0.16f, 0.1f, 0.07f), false);
+            float gap = 2.2f;
+            float left = (dx - gap / 2f) - (x - w / 2f);
+            float right = (x + w / 2f) - (dx + gap / 2f);
+            float fz = z - d / 2f + t / 2f;
+            WallPart(b, new Vector3(x - w / 2f + left / 2f, h / 2f, fz), new Vector3(left, h, t), tex, tint);
+            WallPart(b, new Vector3(x + w / 2f - right / 2f, h / 2f, fz), new Vector3(right, h, t), tex, tint);
+            float lintel = h - 2.6f;
+            WallPart(b, new Vector3(dx, 2.6f + lintel / 2f, fz), new Vector3(gap, lintel, t), tex, tint);
+            Util.SharedPrim(PrimitiveType.Cube, "DoorPost", b, new Vector3(dx - gap / 2f, 1.3f, z - d / 2f - 0.05f), new Vector3(0.18f, 2.6f, 0.5f), sill, false);
+            Util.SharedPrim(PrimitiveType.Cube, "DoorPost", b, new Vector3(dx + gap / 2f, 1.3f, z - d / 2f - 0.05f), new Vector3(0.18f, 2.6f, 0.5f), sill, false);
 
-            // rows of windows, a few of them lit at night
+            // ceiling over the room, and the walkable roof on top
+            if (h > 3.8f)
+                Util.Prim(PrimitiveType.Cube, "Ceiling", b, new Vector3(x, 3.5f, z), new Vector3(w - 0.2f, 0.2f, d - 0.2f), new Color(0.12f, 0.12f, 0.12f), true);
+            Util.Prim(PrimitiveType.Cube, "Roof", b, new Vector3(x, h + 0.08f, z), new Vector3(w + 0.3f, 0.16f, d + 0.3f), roofColor, true);
+
+            // parapet on three sides; the east side is open where the ladder arrives
+            float ph = 0.7f;
+            Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x, h + ph / 2f, z + d / 2f), new Vector3(w + 0.3f, ph, 0.25f), sill, false);
+            Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x, h + ph / 2f, z - d / 2f), new Vector3(w + 0.3f, ph, 0.25f), sill, false);
+            Util.SharedPrim(PrimitiveType.Cube, "Parapet", b, new Vector3(x - w / 2f, h + ph / 2f, z), new Vector3(0.25f, ph, d), sill, false);
+            Util.SharedPrim(PrimitiveType.Cube, "AC", b, new Vector3(x - w / 4f, h + 0.7f, z + Random.Range(-d / 4f, d / 4f)), new Vector3(1.6f, 1.0f, 1.2f), new Color(0.3f, 0.32f, 0.33f), false);
+
+            // rooftop ladder on the east wall
+            float lz = z + Random.Range(-d / 4f, d / 4f);
+            float lx = x + w / 2f + 0.1f;
+            Util.SharedPrim(PrimitiveType.Cube, "Rail", b, new Vector3(lx, (h + 0.4f) / 2f, lz - 0.32f), new Vector3(0.07f, h + 0.4f, 0.07f), ladderColor, false);
+            Util.SharedPrim(PrimitiveType.Cube, "Rail", b, new Vector3(lx, (h + 0.4f) / 2f, lz + 0.32f), new Vector3(0.07f, h + 0.4f, 0.07f), ladderColor, false);
+            for (float ry = 0.5f; ry < h + 0.3f; ry += 0.5f)
+                Util.SharedPrim(PrimitiveType.Cube, "Rung", b, new Vector3(lx, ry, lz), new Vector3(0.05f, 0.05f, 0.68f), ladderColor, false);
+            Ladder lad = new Ladder();
+            lad.pos = new Vector3(x + w / 2f, 0f, lz);
+            lad.normal = new Vector3(1f, 0f, 0f);
+            lad.height = h + 0.2f;
+            Ladders.Add(lad);
+
+            // rows of windows on the front and back faces, a few lit at night
             int floors = Mathf.Max(1, Mathf.FloorToInt((h - 1f) / 3.2f));
-            if (climbable) floors = 0;
             for (int f = 0; f < floors; f++)
             {
                 float wy = 2.6f + f * 3.2f;
+                if (wy > h - 1f) break;
                 for (int i = -1; i <= 1; i++)
                 {
                     float wx = x + i * (w / 3.4f);
                     for (int face = -1; face <= 1; face += 2)
                     {
+                        if (face == -1 && Mathf.Abs(wx - dx) < 1.8f) continue;   // keep the doorway clear
                         float wz = z + face * (d / 2f + 0.03f);
                         bool lit = Random.value < 0.2f;
                         GameObject win = Util.SharedPrim(PrimitiveType.Cube, "Window", b, new Vector3(wx, wy, wz),
@@ -182,20 +244,35 @@ public static class World
                 }
             }
 
-            // stairs made of blocks so the player can climb a low roof
-            if (climbable)
+            // ----- inside: light, loot chest, furniture -----
+            GameObject lightGo = new GameObject("RoomLight");
+            lightGo.transform.SetParent(b, false);
+            lightGo.transform.position = new Vector3(x, 2.8f, z);
+            Light rl = lightGo.AddComponent<Light>();
+            rl.type = LightType.Point;
+            rl.color = new Color(1f, 0.85f, 0.6f);
+            rl.range = Mathf.Max(w, d) * 0.9f;
+            rl.intensity = 1f;
+            rl.shadows = LightShadows.None;
+            InteriorLights.Add(rl);
+
+            LootChest.Create(b, new Vector3(x + Random.Range(-w / 3f, w / 3f), 0.1f, z + d / 2f - t - 0.5f), 180f);
+
+            float tx = x + Random.Range(-w / 5f, w / 5f);
+            float tz = z + Random.Range(-d / 8f, d / 8f);
+            Util.Prim(PrimitiveType.Cube, "Table", b, new Vector3(tx, 0.55f, tz), new Vector3(1.7f, 0.9f, 0.9f), furniture, true);
+            if (Random.value < 0.45f)   // a weapon waiting on the table
             {
-                Texture2D stepTex = Util.Noise("step", new Color(0.25f, 0.24f, 0.22f), new Color(0.45f, 0.43f, 0.4f), 4f, 0.2f, 13);
-                float side = Random.value < 0.5f ? 1f : -1f;
-                for (int k = 0; k < 3; k++)
-                {
-                    float sh = 3f - k;
-                    float cx = x + side * (w / 2f + 0.75f + k * 1.5f);
-                    GameObject step = Util.Prim(PrimitiveType.Cube, "Step", b, new Vector3(cx, sh / 2f, z), new Vector3(1.5f, sh, 2.5f), Color.white, true);
-                    Util.Texture(step, stepTex, 1f, sh / 1.5f);
-                    AddBlock(cx, z, 1.5f, 2.5f);
-                }
+                WeaponType wt = (WeaponType)Random.Range(1, 5);
+                Pickup.Spawn(new Vector3(tx, 1.35f, tz), PickupKind.Weapon, 1, wt, 0f);
             }
+
+            Util.Prim(PrimitiveType.Cube, "Shelf", b, new Vector3(x - w / 2f + t + 0.3f, 1.1f, z + Random.Range(-d / 4f, d / 4f)), new Vector3(0.5f, 2.0f, 2.4f), furniture * 0.8f, true);
+            Util.Prim(PrimitiveType.Cylinder, "Barrel", b, new Vector3(x + w / 2f - t - 0.6f, 0.6f, z - d / 2f + t + 1.0f), new Vector3(0.7f, 0.5f, 0.7f), new Color(0.4f, 0.12f, 0.1f), true);
+
+            // zombies may wait inside near the front corners
+            InteriorSpots.Add(new Vector3(x - w / 3f, 0.2f, z - d / 3f));
+            InteriorSpots.Add(new Vector3(x + w / 3f, 0.2f, z - d / 3f));
             placed++;
         }
     }

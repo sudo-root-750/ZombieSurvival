@@ -265,7 +265,7 @@ public class Zombie : MonoBehaviour
             rends[i].material.color = Color.Lerp(baseColors[i], Color.white, k);
     }
 
-    public void TakeDamage(float d, Vector3 knockDir, bool counts)
+    public void TakeDamage(float d, Vector3 knockDir, bool counts, float knockForce = 6f)
     {
         if (dead) return;
         hp -= d;
@@ -276,7 +276,7 @@ public class Zombie : MonoBehaviour
             if (knockDir.sqrMagnitude > 0.001f)
             {
                 knockDir.y = 0f;
-                knock = knockDir.normalized * 6f;
+                knock = knockDir.normalized * knockForce;
             }
         }
         if (hp <= 0f) Die(counts);
@@ -289,8 +289,7 @@ public class Zombie : MonoBehaviour
         if (counts)
         {
             GameManager.Instance.kills++;
-            if (Random.value < (isVolatile ? 0.6f : 0.2f))
-                Pickup.Spawn(transform.position);
+            Pickup.Drop(transform.position, isVolatile);
         }
     }
 }

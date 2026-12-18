@@ -10,6 +10,7 @@ public class GameManager : MonoBehaviour
     public Player player;
     public TouchInput touch;
     public bool gameOver;
+    public bool inventoryOpen;
     public int kills;
     public int nights;
     public bool IsNight { get; private set; }
@@ -22,7 +23,7 @@ public class GameManager : MonoBehaviour
     float spawnTimer;
     string banner = "";
     float bannerTimer;
-    GUIStyle label, labelRight, big, medium, small;
+    GUIStyle label, labelRight, big, medium, small, btn, center;
     Texture2D vignette;
 
     static readonly Color DayAmbient = new Color(0.55f, 0.55f, 0.5f);
@@ -61,12 +62,27 @@ public class GameManager : MonoBehaviour
         ApplyLighting();
 
         for (int i = 0; i < 8; i++) SpawnZombie(false, 18f, 45f);
+
+        // some zombies wait inside buildings
+        int indoor = 0;
+        foreach (Vector3 spot in World.InteriorSpots)
+        {
+            if (indoor >= 12) break;
+            if (Random.value > 0.6f || spot.magnitude < 14f) continue;
+            zombies.Add(Zombie.Create(spot, false));
+            indoor++;
+        }
         ShowBanner("Survive. Collect medkits. Beware the night.");
     }
 
     void Update()
     {
-        if (gameOver) return;
+        if (!gameOver && (Input.GetKeyDown(KeyCode.Tab) || Input.GetKeyDown(KeyCode.I) ||
+                          (inventoryOpen && Input.GetKeyDown(KeyCode.Escape)) ||
+                          (touch != null && touch.bagDown)))
+            ToggleInventory();
+
+        if (gameOver || inventoryOpen) return;
 
         clock += Time.deltaTime / CycleSeconds;
         if (clock >= 1f) clock -= 1f;
@@ -97,6 +113,9 @@ public class GameManager : MonoBehaviour
         RenderSettings.ambientLight = Color.Lerp(NightAmbient, DayAmbient, Dayness);
         RenderSettings.fogColor = Color.Lerp(NightFog, DayFog, Dayness);
         RenderSettings.fogDensity = Mathf.Lerp(0.03f, 0.012f, Dayness);
+
+        foreach (Light l in World.InteriorLights)
+            if (l != null) l.intensity = 0.5f + (1f - Dayness) * 0.9f;
 
         foreach (Light l in World.Lamps)
             if (l != null) l.intensity = (1f - Dayness) * 1.6f;
@@ -145,15 +164,28 @@ public class GameManager : MonoBehaviour
         }
     }
 
-    void ShowBanner(string text)
+    public void ShowBanner(string text)
     {
         banner = text;
         bannerTimer = 4f;
     }
 
+    public void ToggleInventory()
+    {
+        inventoryOpen = !inventoryOpen;
+        Time.timeScale = inventoryOpen ? 0f : 1f;
+        if (!TouchInput.Active)
+        {
+            Cursor.lockState = inventoryOpen ? CursorLockMode.None : CursorLockMode.Locked;
+            Cursor.visible = inventoryOpen;
+        }
+    }
+
     public void GameOver()
     {
         gameOver = true;
+        inventoryOpen = false;
+        Time.timeScale = 1f;
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
     }
@@ -210,6 +242,8 @@ public class GameManager : MonoBehaviour
             medium = new GUIStyle(big) { fontSize = 28 };
             small = new GUIStyle(label) { fontSize = 15 };
             vignette = MakeVignette();
+            btn = new GUIStyle(GUI.skin.button) { fontSize = 20, fontStyle = FontStyle.Bold };
+            center = new GUIStyle(label) { alignment = TextAnchor.MiddleCenter };
         }
 
         float s = Screen.height / 720f;
@@ -239,21 +273,38 @@ public class GameManager : MonoBehaviour
             // crosshair
             Fill(new Rect(vw / 2f - 1f, vh / 2f - 8f, 2f, 16f), new Color(1f, 1f, 1f, 0.75f));
             Fill(new Rect(vw / 2f - 8f, vh / 2f - 1f, 16f, 2f), new Color(1f, 1f, 1f, 0.75f));
+
+            // hit marker (X around the crosshair when a hit connects)
+            if (player.hitMarker > 0f)
+            {
+                Matrix4x4 m = GUI.matrix;
+                GUIUtility.RotateAroundPivot(45f, new Vector2(vw / 2f, vh / 2f));
+                Color hc = new Color(1f, 0.25f, 0.2f, Mathf.Clamp01(player.hitMarker * 4f));
+                Fill(new Rect(vw / 2f - 1.5f, vh / 2f - 16f, 3f, 32f), hc);
+                Fill(new Rect(vw / 2f - 16f, vh / 2f - 1.5f, 32f, 3f), hc);
+                GUI.matrix = m;
+            }
+
+            DrawHotbar(vw, vh);
         }
 
         GUI.Label(new Rect(24f, 66f, 260f, 20f), "HEALTH " + Mathf.CeilToInt(player.health) + "   STAMINA " + Mathf.CeilToInt(player.stamina), small);
         GUI.Label(new Rect(vw - 330f, 14f, 310f, 30f), (IsNight ? "NIGHT" : "DAY") + "   Nights: " + nights, labelRight);
         GUI.Label(new Rect(vw - 330f, 44f, 310f, 30f), "Kills: " + kills, labelRight);
 
+        if (!gameOver && !inventoryOpen) DrawPrompts(vw, vh);
+
         if (bannerTimer > 0f && !gameOver)
             GUI.Label(new Rect(0f, 90f, vw, 50f), banner, medium);
 
         if (!TouchInput.Active && Time.timeSinceLevelLoad < 15f && !gameOver)
             GUI.Label(new Rect(20f, vh - 40f, 900f, 30f),
-                      "WASD move   Shift run   Space jump   Left click swing bat   Esc release mouse", label);
+                      "WASD move  Shift run  Space jump  Click attack  1-5 weapons  E search  H heal  Tab bag  W at ladder = climb", label);
 
         if (repaint && touch != null && !gameOver)
             touch.Draw(vw);
+
+        if (inventoryOpen && !gameOver) DrawInventory(vw, vh);
 
         if (gameOver)
         {
@@ -265,5 +316,78 @@ public class GameManager : MonoBehaviour
                 SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
             }
         }
+    }
+
+    // ------------------------------------------------------------------ inventory HUD
+    void DrawHotbar(float vw, float vh)
+    {
+        float slot = 64f, gap = 8f;
+        float x0 = vw / 2f - (5f * slot + 4f * gap) / 2f;
+        float y = vh - 86f;
+        for (int i = 0; i < 5; i++)
+        {
+            WeaponType t = (WeaponType)i;
+            bool has = player.inv.owned[i];
+            bool sel = player.current == t;
+            Rect r = new Rect(x0 + i * (slot + gap), y, slot, slot);
+            Fill(new Rect(r.x - 3f, r.y - 3f, r.width + 6f, r.height + 6f), sel ? new Color(1f, 0.8f, 0.2f, 0.95f) : new Color(0f, 0f, 0f, 0.5f));
+            Fill(r, new Color(0.08f, 0.08f, 0.1f, has ? 0.8f : 0.45f));
+            WeaponDef d = Weapons.Get(t);
+            GUI.Label(new Rect(r.x + 4f, r.y, 20f, 20f), (i + 1).ToString(), small);
+            GUI.Label(r, has ? d.shortName : "-", center);
+            if (has && d.ranged)
+                GUI.Label(new Rect(r.x, r.y + 42f, r.width, 20f), player.inv.AmmoFor(d.ammo).ToString(), center);
+        }
+        GUI.Label(new Rect(x0 + 5f * (slot + gap) + 6f, y + 16f, 160f, 30f), "Medkits: " + player.inv.medkits, label);
+    }
+
+    void DrawPrompts(float vw, float vh)
+    {
+        string prompt = null;
+        string act = TouchInput.Active ? "USE" : "E";
+        if (player.nearChest != null) prompt = act + ": search chest";
+        else if (player.nearLadder) prompt = "Push forward to climb the ladder";
+        if (prompt != null)
+            GUI.Label(new Rect(0f, vh / 2f + 60f, vw, 40f), prompt, center);
+    }
+
+    void DrawInventory(float vw, float vh)
+    {
+        Fill(new Rect(0f, 0f, vw, vh), new Color(0f, 0f, 0f, 0.75f));
+        float pw = 760f, ph = 600f;
+        float px = (vw - pw) / 2f, py = (vh - ph) / 2f;
+        Fill(new Rect(px, py, pw, ph), new Color(0.1f, 0.11f, 0.13f, 0.97f));
+        GUI.Label(new Rect(px, py + 8f, pw, 50f), "INVENTORY", medium);
+
+        float y = py + 70f;
+        for (int i = 0; i < 5; i++)
+        {
+            WeaponType t = (WeaponType)i;
+            WeaponDef d = Weapons.Get(t);
+            bool has = player.inv.owned[i];
+            Fill(new Rect(px + 20f, y, pw - 40f, 62f), new Color(1f, 1f, 1f, has ? 0.08f : 0.03f));
+            string stats = d.ranged
+                ? "Dmg " + (d.damage * d.pellets) + "   Ammo " + player.inv.AmmoFor(d.ammo)
+                : "Dmg " + d.damage + "   Range " + d.range.ToString("0.0");
+            GUI.Label(new Rect(px + 34f, y + 4f, 380f, 30f), has ? d.name : "??? (not found yet)", label);
+            if (has) GUI.Label(new Rect(px + 34f, y + 32f, 380f, 24f), stats, small);
+            if (has)
+            {
+                bool cur = player.current == t;
+                if (GUI.Button(new Rect(px + pw - 190f, y + 8f, 150f, 46f), cur ? "EQUIPPED" : "EQUIP", btn) && !cur)
+                    player.SetWeapon(t);
+            }
+            y += 70f;
+        }
+
+        GUI.Label(new Rect(px + 34f, y + 6f, 380f, 30f), "Medkits: " + player.inv.medkits + "  (+40 HP)", label);
+        if (GUI.Button(new Rect(px + pw - 190f, y, 150f, 46f), "USE", btn))
+            player.UseMedkit();
+        y += 60f;
+
+        GUI.Label(new Rect(px + 34f, y, pw - 60f, 30f), "Pistol ammo: " + player.inv.pistolAmmo + "     Shells: " + player.inv.shells, label);
+
+        if (GUI.Button(new Rect(vw / 2f - 100f, py + ph - 64f, 200f, 48f), "CLOSE", btn))
+            ToggleInventory();
     }
 }

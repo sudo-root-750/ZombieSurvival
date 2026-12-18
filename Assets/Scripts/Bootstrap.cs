@@ -19,6 +19,8 @@ public static class Bootstrap
 
     static void StartGame()
     {
+        Time.timeScale = 1f;
+
         // Remove the default camera/light of the empty scene
         foreach (GameObject go in SceneManager.GetActiveScene().GetRootGameObjects())
             Object.Destroy(go);
